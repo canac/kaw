@@ -47,6 +47,48 @@ fn test_invalid_utf8() {
 }
 
 #[test]
+fn test_invalid_utf8_after_many_lines() {
+    let mut input = "line\n".repeat(20_000).into_bytes();
+    input.extend_from_slice(b"\xff\n");
+    let mut cmd = Command::cargo_bin("kaw").unwrap();
+    let output = cmd.arg("stdin").write_stdin(input).output().unwrap();
+    assert!(!output.status.success());
+    assert_eq!(output.stdout, "line\n".repeat(20_000).into_bytes());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .starts_with("Error: Failed to read stdin: stream did not contain valid UTF-8")
+    );
+}
+
+#[test]
+fn test_multibyte_across_chunks() {
+    // 3-byte characters, so some land across every 64KiB chunk boundary
+    let input = "\u{20ac}".repeat(70_001) + "\n" + &"a\u{20ac}\n".repeat(30_000);
+    let mut cmd = Command::cargo_bin("kaw").unwrap();
+    cmd.arg("stdin").write_stdin(input.clone()).assert().stdout(input);
+}
+
+#[test]
+fn test_line_longer_than_chunk() {
+    let input = format!("{}\n{}", "x".repeat(200_000), "y".repeat(100_000));
+    let mut cmd = Command::cargo_bin("kaw").unwrap();
+    cmd.arg("stdin.map(line => line.length)")
+        .write_stdin(input)
+        .assert()
+        .stdout("200000\n100000\n");
+}
+
+#[test]
+fn test_count_across_chunks() {
+    let input: String = (0..100_000).map(|i| format!("{i}\r\r\n")).collect();
+    let mut cmd = Command::cargo_bin("kaw").unwrap();
+    cmd.arg("stdin.reduce((sum, line) => sum + Number(line), 0)")
+        .write_stdin(input)
+        .assert()
+        .stdout("4999950000\n");
+}
+
+#[test]
 fn test_abbreviation() {
     let mut cmd = Command::cargo_bin("kaw").unwrap();
     cmd.arg("s")

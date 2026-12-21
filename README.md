@@ -68,24 +68,6 @@ cat input.txt | kaw 'stdin.filter(line => line.startsWith(args[0]) && line.endsW
 cat input.txt | kaw 'const map = new Map(); stdin.forEach((line) => { map.set(line, (map.get(line) ?? 0) + 1) }); map.entries().toArray().toSorted(([line1, count1], [line2, count2]) => count2 - count1).map(([line, count]) => `${count} occurrences of ${line}`)'
 ```
 
-## Performance
-
-`kaw` is built in Rust and uses the `deno_core` crate, which powers deno. deno is already a fast and efficient JavaScript runtime, but by using `deno_core` directly and stripping out any unnecessary overhead, `kaw` achieves performance unmatched by deno or Node.js scripts. In the benchmark below, `kaw` is about 8 times faster than `awk`.
-
-```sh
-# Generate a 16MB text file with 64K lines of random data
-base64 -i /dev/urandom | head -c 16777216 | fold -w 256 > input.txt
-
-# Transform each line with kaw
-time cat input.txt | kaw 'stdin.map(line => line.toUpperCase())' > output.txt
-
-# Transform each line with awk
-time cat input.txt | awk '{ print toupper($0) }' > output.txt
-
-# Or use hyperfine for benchmarking
-hyperfine --command-name kaw 'cat input.txt | kaw "stdin.map(line => line.toUpperCase())"' --command-name awk 'cat input.txt | awk "{ print toupper($0) }" > output.txt'
-```
-
 ## License
 
 `kaw` is distributed under the terms of the MIT License.

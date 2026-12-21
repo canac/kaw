@@ -1,10 +1,30 @@
+// Strips trailing carriage returns, like trimming ['\r', '\n'] from the end of each line
+const trimLine = (text, start, end) => {
+  while (end > start && text.charCodeAt(end - 1) === 13) {
+    end -= 1;
+  }
+  return text.slice(start, end);
+};
+
 const lines = function* () {
+  let rest = '';
   while (true) {
-    const line = Deno.core.ops.op_stdin_line();
-    if (line === null) {
-      return;
+    flushPending();
+    const chunk = Deno.core.ops.op_stdin_chunk();
+    if (chunk === null) {
+      break;
     }
-    yield line;
+    const text = rest === '' ? chunk : rest + chunk;
+    let start = 0;
+    let end;
+    while ((end = text.indexOf('\n', start)) !== -1) {
+      yield trimLine(text, start, end);
+      start = end + 1;
+    }
+    rest = text.slice(start);
+  }
+  if (rest !== '') {
+    yield trimLine(rest, 0, rest.length);
   }
 };
 
@@ -19,11 +39,24 @@ Object.defineProperty(globalThis, 'args', {
 
 globalThis.stdin = globalThis.s = lines();
 
-let writeLineOp = null;
+const FLUSH_AT = 64 * 1024;
+let pending = '';
+let lineBuffered = null;
+
+const flushPending = () => {
+  if (pending !== '') {
+    Deno.core.ops.op_write_text(pending);
+    pending = '';
+  }
+};
 
 const writeLine = (value) => {
   if (value !== null && value !== undefined) {
-    writeLineOp(`${value}`);
+    pending += `${value}\n`;
+    lineBuffered ??= Deno.core.ops.op_line_buffered();
+    if (lineBuffered || pending.length >= FLUSH_AT) {
+      flushPending();
+    }
   }
 };
 
@@ -44,23 +77,21 @@ const isIterable = (result) => {
 
 Object.defineProperty(globalThis, '__kawWrite', {
   value: (result) => {
-    writeLineOp ||= Deno.core.ops.op_write_line;
-
-    // Fast path for arrays because index iteration is faster than for-of loop
-    if (Array.isArray(result)) {
-      for (let index = 0; index < result.length; ++index) {
-        writeLine(result[index]);
+    try {
+      // Fast path for arrays because index iteration is faster than for-of loop
+      if (Array.isArray(result)) {
+        for (let index = 0; index < result.length; ++index) {
+          writeLine(result[index]);
+        }
+      } else if (isIterable(result)) {
+        for (const value of result) {
+          writeLine(value);
+        }
+      } else {
+        writeLine(result);
       }
-      return;
-    }
-
-    if (!isIterable(result)) {
-      writeLine(result);
-      return;
-    }
-
-    for (const value of result) {
-      writeLine(value);
+    } finally {
+      flushPending();
     }
   }
 });
