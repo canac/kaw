@@ -160,7 +160,13 @@ fn op_detail_string<'s>(scope: &v8::PinScope<'s, '_>, value: Local<'s, v8::Value
 
 extension!(
     kaw,
-    ops = [op_stdin_chunk, op_args, op_write_text, op_line_buffered, op_detail_string]
+    ops = [
+        op_stdin_chunk,
+        op_args,
+        op_write_text,
+        op_line_buffered,
+        op_detail_string
+    ]
 );
 
 fn execute_expression(expression: String) -> Result<()> {

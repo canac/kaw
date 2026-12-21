@@ -65,7 +65,10 @@ fn test_multibyte_across_chunks() {
     // 3-byte characters, so some land across every 64KiB chunk boundary
     let input = "\u{20ac}".repeat(70_001) + "\n" + &"a\u{20ac}\n".repeat(30_000);
     let mut cmd = Command::cargo_bin("kaw").unwrap();
-    cmd.arg("stdin").write_stdin(input.clone()).assert().stdout(input);
+    cmd.arg("stdin")
+        .write_stdin(input.clone())
+        .assert()
+        .stdout(input);
 }
 
 #[test]
