@@ -42,7 +42,7 @@ fn test_invalid_utf8() {
     assert_eq!(output.stdout, b"Line 1\n");
     assert!(
         String::from_utf8_lossy(&output.stderr)
-            .starts_with("Error: Error: Failed to read stdin: stream did not contain valid UTF-8")
+            .starts_with("Error: Failed to read stdin: stream did not contain valid UTF-8")
     );
 }
 

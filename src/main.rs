@@ -8,8 +8,7 @@
 
 use deno_core::anyhow::{Error, Result};
 use deno_core::v8::{self, Local};
-use deno_core::{FastString, JsRuntime, RuntimeOptions, exception_to_err, extension, op2, scope};
-use deno_error::JsErrorBox;
+use deno_core::{JsRuntime, RuntimeOptions, exception_to_err, extension, op2, scope};
 use std::cell::{Cell, RefCell};
 use std::env::args_os;
 use std::io::{
@@ -31,22 +30,24 @@ thread_local! {
 
 #[op2]
 #[string]
-fn op_stdin_line() -> Result<Option<String>, JsErrorBox> {
+fn op_stdin_line() -> Option<String> {
     STDIN.with_borrow_mut(|reader| {
         // No newline in the buffer means that `read_line` may block, so we flush output before
         // potentially blocking on input
         if !reader.buffer().contains(&b'\n') {
-            flush_stdout()?;
+            flush_stdout();
         }
         let mut line = String::new();
         if let Err(err) = reader.read_line(&mut line) {
-            return Err(JsErrorBox::generic(format!("Failed to read stdin: {err}")));
+            flush_stdout();
+            eprintln!("Error: Failed to read stdin: {err}");
+            exit(1);
         }
         if line.is_empty() {
-            return Ok(None);
+            return None;
         }
         line.truncate(line.trim_end_matches(['\r', '\n']).len());
-        Ok(Some(line))
+        Some(line)
     })
 }
 
@@ -60,30 +61,32 @@ fn op_args() -> Vec<String> {
         .collect()
 }
 
-fn flush_stdout() -> Result<(), JsErrorBox> {
-    STDOUT
-        .with_borrow_mut(Write::flush)
-        .map_err(|err| stdout_error(&err))
+fn flush_stdout() {
+    if let Err(err) = STDOUT.with_borrow_mut(Write::flush) {
+        exit_write_failed(&err);
+    }
 }
 
-fn stdout_error(err: &IoError) -> JsErrorBox {
+fn exit_write_failed(err: &IoError) -> ! {
     if err.kind() == ErrorKind::BrokenPipe {
         exit(0);
     }
-    JsErrorBox::generic(format!("Failed to write stdout: {err}"))
+    eprintln!("Error: Failed to write stdout: {err}");
+    exit(1);
 }
 
 #[op2(fast)]
-fn op_write_line(#[string] line: &str) -> Result<(), JsErrorBox> {
-    STDOUT
-        .with_borrow_mut(|writer| -> Result<(), IoError> {
-            writeln!(writer, "{line}")?;
-            if LINE_BUFFERED.get() {
-                writer.flush()?;
-            }
-            Ok(())
-        })
-        .map_err(|err| stdout_error(&err))
+fn op_write_line(#[string] line: &str) {
+    let written = STDOUT.with_borrow_mut(|writer| -> Result<(), IoError> {
+        writeln!(writer, "{line}")?;
+        if LINE_BUFFERED.get() {
+            writer.flush()?;
+        }
+        Ok(())
+    });
+    if let Err(err) = written {
+        exit_write_failed(&err);
+    }
 }
 
 /// Stringifies without invoking user code, matching how V8 formats values in its own messages
@@ -110,31 +113,25 @@ fn execute_expression(expression: String) -> Result<()> {
 
     scope!(scope, js_runtime);
     let result = Local::new(scope, result);
-    let key = FastString::from_static("__kawWrite").v8_string(scope)?;
     let global = scope.get_current_context().global(scope);
-    let write = global
-        .get(scope, key.into())
+    let write = v8::String::new(scope, "__kawWrite")
+        .and_then(|key| global.get(scope, key.into()))
         .and_then(|write| write.try_cast::<v8::Function>().ok())
         .ok_or_else(|| Error::msg("__kawWrite is missing from the runtime"))?;
 
-    let written = {
-        v8::tc_scope!(tc, scope);
-        let receiver = v8::undefined(tc).into();
-        if write.call(tc, receiver, &[result]).is_some() {
-            Ok(())
-        } else {
-            Err(tc.exception().map_or_else(
-                || Error::msg("failed to write the result"),
-                |exception| exception_to_err(tc, exception, false, true).into(),
-            ))
-        }
-    };
+    v8::tc_scope!(tc, scope);
+    let receiver = v8::undefined(tc).into();
+    let written = write
+        .call(tc, receiver, &[result])
+        .map(drop)
+        .ok_or_else(|| {
+            // Only a terminated isolate fails without an exception
+            let exception = tc.exception().unwrap_or_else(|| v8::undefined(tc).into());
+            exception_to_err(tc, exception, false, true).into()
+        });
 
-    let flushed = flush_stdout();
-    written?;
-    flushed?;
-
-    Ok(())
+    flush_stdout();
+    written
 }
 
 fn main() -> Result<()> {
